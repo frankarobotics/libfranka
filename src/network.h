@@ -253,17 +253,23 @@ typename T::Response Network::tcpBlockingReceiveResponse(uint32_t command_id,
                                                          std::vector<uint8_t>* vl_buffer) {
   using namespace std::literals::chrono_literals;  // NOLINT(google-build-using-namespace)
   std::unique_lock<std::mutex> lock(tcp_mutex_, std::defer_lock);
-  decltype(received_responses_)::const_iterator received_response;
-  do {  // NOLINT(cppcoreguidelines-avoid-do-while)
+  std::vector<uint8_t> response;
+  while (true) {
     lock.lock();
     tcpReadFromBuffer<T>(kTimeout);
-    received_response = received_responses_.find(command_id);
+    auto received_response = received_responses_.find(command_id);
+    if (received_response != received_responses_.end()) {
+      response = std::move(received_response->second);
+      received_responses_.erase(received_response);
+      lock.unlock();
+      break;
+    }
     lock.unlock();
     std::this_thread::yield();
-  } while (received_response == received_responses_.end());
+  }
 
   auto message = *reinterpret_cast<const typename T::template Message<typename T::Response>*>(
-      received_response->second.data());
+      response.data());
   if (message.header.size < sizeof(message)) {
     throw ProtocolException("libfranka: Incorrect TCP message size.");
   }
@@ -271,11 +277,10 @@ typename T::Response Network::tcpBlockingReceiveResponse(uint32_t command_id,
   if (vl_buffer != nullptr && message.header.size != sizeof(message)) {
     size_t data_size = message.header.size - sizeof(message);
     std::vector<uint8_t> data_buffer(data_size);
-    std::memcpy(data_buffer.data(), &received_response->second[sizeof(message)], data_size);
+    std::memcpy(data_buffer.data(), &response[sizeof(message)], data_size);
     *vl_buffer = data_buffer;
   }
 
-  received_responses_.erase(received_response);
   return message.getInstance();
 }
 
@@ -286,22 +291,26 @@ Network::tcpBlockingReceiveResponse<research_interface::robot::GetRobotModel>(
     std::vector<uint8_t>* /*vl_buffer*/) {         // NOLINT(misc-unused-parameters)
   using namespace std::literals::chrono_literals;  // NOLINT(google-build-using-namespace)
   std::unique_lock<std::mutex> lock(tcp_mutex_, std::defer_lock);
-  decltype(received_responses_)::const_iterator received_response;
-  do {  // NOLINT(cppcoreguidelines-avoid-do-while)
+  std::vector<uint8_t> response;
+  while (true) {
     lock.lock();
     tcpReadFromBuffer<research_interface::robot::GetRobotModel>(kTimeout);
-    received_response = received_responses_.find(command_id);
+    auto received_response = received_responses_.find(command_id);
+    if (received_response != received_responses_.end()) {
+      response = std::move(received_response->second);
+      received_responses_.erase(received_response);
+      lock.unlock();
+      break;
+    }
     lock.unlock();
     std::this_thread::yield();
-  } while (received_response == received_responses_.end());
+  }
 
   auto get_robot_model =
       research_interface::robot::GetRobotModel::Message<
-          research_interface::robot::GetRobotModel::Response>::deserialize(received_response
-                                                                               ->second)
+          research_interface::robot::GetRobotModel::Response>::deserialize(response)
           .getInstance();
 
-  received_responses_.erase(received_response);
   return get_robot_model;
 }
 
